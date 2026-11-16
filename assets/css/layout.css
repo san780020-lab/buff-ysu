@@ -226,6 +226,9 @@ html[data-theme="light"] .history-chart { --history-academic:#2166c4; --history-
 .content-page .poster-toolbar { padding-block:10px; gap:10px; }
 .poster-toolbar button { padding:7px 12px; }
 .reader-toolbar { gap:10px; padding:10px 20px; }
+.reading-edition-controls { position:sticky; top:calc(48px + var(--page-bar-height,90px)); z-index:3; }
+.content-page .reading-edition-controls>.reader-toolbar { position:static; }
+.reading-edition-controls>.reader-toolbar[hidden] { display:none; }
 .reader-toolbar select { padding:6px 9px; }
 .reader-toolbar button { padding:7px 12px; }
 .reader-note { padding:10px 20px 0; }

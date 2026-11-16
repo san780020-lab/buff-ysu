@@ -7,6 +7,7 @@
   const choices={stage:[['initial','初试'],['reexam','复试']],subject:[['all','全部'],['electrical','电气'],['control','控制']],group:[['control','自控试听'],['extended','团队其他专业课'],['public','公共课'],['full','全程班海报'],['intensive','强化海报'],['sprint','冲刺海报'],['qa','资料答疑海报']],module:[['','无'],['contact','联系咨询'],['courses','课程'],['materials','资料'],['videos','公开课'],['admissions','招生'],['reexam','复试']]};
   const templates={courses:{id:'',subject:'all',stage:'initial',number:'',stageLabel:'',title:'',subtitle:'',audience:'',priceLabel:'',status:'',topics:[],previewTopics:[],materials:[],services:[],pricing:[],offer:'',source:'',poster:'',document:''},pricing:{label:'',price:'',note:''},documents:{title:'',description:'',stage:'initial',url:'',pages:0,size:'',body:[],images:[]},posters:{id:'',group:'full',stage:'initial',title:'',description:'',image:'',thumb:'',preview:'',screen:'',width:1000,height:1400},videos:{title:'',category:'',group:'control',platform:'bilibili',url:'',cover:'',description:''},dailyQuestions:{id:'',date:'',subject:'自控',title:'',question:'',image:'',knowledgePoint:'',bilibili:'',douyin:''},experiences:{title:'',description:'',year:2027,url:'',cover:'',pages:0,size:'',body:[],images:[]},promotions:{id:'',category:'机构宣传',title:'',summary:'',body:[],images:[],featured:false,module:'contact',actionLabel:'联系咨询'},news:{id:'',category:'院校消息',date:'',title:'',summary:'',body:[],sourceLabel:'',url:'',pinned:false},textbooks:{title:'',edition:'',author:'',publisher:'',image:'',tag:'',scope:''},people:{name:'',role:'',qq:''},programs:{code:'',name:'',degree:'',exam:'806',label:'',ordinary:0,joint:0},years:{year:2027,academic:{first:0,transfer:0,total:0},professional:{first:0,transfer:0,total:0}},levels:{label:'',percentage:0},crossMajor:{label:'',percentage:0},sections:{title:'',paragraphs:[]}};
   let token='',head='',base={},documentData={version:1,overrides:{}},modules=[],selected=null,dirty=false,busy=false,selectedAsset=null;
+  const privacyKey = 'buff-ysu.private-publish-settings';
   const uploads=new Map();
   let processing=false;
   let focusIndex=null,editorReady=false;
@@ -165,8 +166,43 @@
     for(const key of ['courses','posters','dailyQuestions','news','promotions'])if(data.overrides[key]){const ids=new Set();for(const item of data.overrides[key]){if(!/^[a-z0-9-]+$/.test(item.id || '')||ids.has(item.id))throw new Error(`${key} 的条目标识不能为空或重复，只用小写英文、数字、短横线。`);ids.add(item.id);}}
     if((data.overrides.promotions || []).filter(x=>x.featured).length>1)throw new Error('首页主推宣传只能选择一条');
     const serialized=JSON.stringify(data);if(/github_pat_|gh[pousr]_[A-Za-z0-9]{20}/.test(serialized))throw new Error('内容疑似包含访问令牌，已阻止发布');
-    if(/\b[A-Za-z]:[\\/](?!\/)|\/(?:Users|home)\/[a-z0-9._-]+|[a-z0-9._%+-]+@gmail\.com/i.test(serialized))throw new Error('内容包含本机绝对路径或私人邮箱，请移除后再发布。');
     if(new TextEncoder().encode(serialized).length>900000)throw new Error('文字内容过大，请把图片通过素材区上传');
+  }
+  function normalizePath(value) {
+    return value.trim().replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
+  }
+  function gmailAccount(address) {
+    const match = /^([a-z0-9.%_+-]+)@(?:gmail|googlemail)\.com$/i.exec(address.trim());
+    return match ? match[1].toLowerCase().split('+')[0].replace(/\./g, '') : '';
+  }
+  function privacySettings() {
+    try {
+      const settings = JSON.parse(localStorage.getItem(privacyKey));
+      if (typeof settings?.directory === 'string' && typeof settings?.account === 'string' && settings.directory && settings.account) return settings;
+    } catch {}
+    return null;
+  }
+  function checkPrivateContent(data, settings) {
+    const escaped = settings.directory.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const directory = new RegExp(`(?:^|[^a-z0-9_.-])${escaped}(?=$|/|[\\s"'<>),;，。；、])`);
+    function checkText(value) {
+      const decoded = value.replace(/(?:%[\da-f]{2})+/gi, part => {
+        try { return decodeURIComponent(part); } catch { return part; }
+      });
+      if (directory.test(normalizePath(decoded))) throw new Error('内容包含受保护的本机用户文件夹路径，请移除后再发布。');
+      const emails = decoded.match(/[a-z0-9.%_+-]+@(?:gmail|googlemail)\.com(?![a-z0-9-]|\.[a-z])/gi) || [];
+      if (emails.some(email => gmailAccount(email) === settings.account)) throw new Error('内容包含受保护的上传账号邮箱，请移除后再发布。');
+    }
+    function checkValue(value) {
+      if (typeof value === 'string') checkText(value);
+      else if (value && typeof value === 'object') {
+        for (const [key, child] of Object.entries(value)) {
+          checkText(key);
+          checkValue(child);
+        }
+      }
+    }
+    checkValue(data);
   }
   function previewValue(value,target,key=''){
     if(Array.isArray(value)){for(const item of value){const section=node('article');previewValue(item,section,key);target.append(section);}return;}
@@ -267,7 +303,15 @@
   async function publish(){
     if(!token||busy||processing)return;
     try{
-      pruneMedia();validation(documentData);busy=true;$('#publish').disabled=true;status('正在校验最新版本…');
+      const settings = privacySettings();
+      if (!settings) {
+        $('#privacy-dialog').showModal();
+        return;
+      }
+      pruneMedia();
+      validation(documentData);
+      checkPrivateContent(documentData, settings);
+      busy=true;$('#publish').disabled=true;status('正在校验最新版本…');
       const user=await api('/user');if(user.login!==OWNER)throw new Error('只允许仓库所有者发布');
       const ref=await api(ROOT+'/git/ref/heads/'+BRANCH);if(ref.object.sha!==head)throw new Error('网站已有其他更新，请先导出草稿，再刷新连接并重新应用修改，避免覆盖。');
       const parent=await api(ROOT+'/git/commits/'+head),tree=[];
@@ -341,6 +385,31 @@
       if(dirty&&JSON.stringify(JSON.parse(decodeBase64(remote.content)))!==JSON.stringify(window.__adminInitial))throw new Error('远端内容已变化，请导出草稿后刷新重试。');
       if(!dirty){documentData=JSON.parse(decodeBase64(remote.content));validation(documentData);renderEditor();window.dispatchEvent(new Event('buff:admin-refresh'));}window.__adminInitial=clone(JSON.parse(decodeBase64(remote.content)));$('#identity').textContent='已连接：'+OWNER;$('#logout').hidden=false;$('#auth-card').hidden=true;$('#publish').disabled=!dirty;status('身份已验证。编辑、预览后点击“发布全部修改”。');
     }catch(error){token='';status(error.message,true);}finally{$('#connect').disabled=false;}
+  });
+  $('#open-privacy').addEventListener('click', () => $('#privacy-dialog').showModal());
+  $('#close-privacy').addEventListener('click', () => $('#privacy-dialog').close());
+  $('#privacy-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const directory = normalizePath($('#private-directory').value);
+    const account = gmailAccount($('#private-account').value);
+    const message = $('#privacy-note');
+    if (!/^(?:[a-z]:\/|\/)[^/]+\/[^/]+/.test(directory) || !account) {
+      message.textContent = '请填写用户文件夹的完整路径和用于上传的 Gmail 地址。';
+      return;
+    }
+    try {
+      localStorage.setItem(privacyKey, JSON.stringify({directory, account}));
+    } catch {
+      message.textContent = '浏览器无法保存这项设置，请允许此站点使用本地存储后重试。';
+      return;
+    }
+    $('#privacy-form').reset();
+    $('#privacy-dialog').close();
+    status('本机隐私设置已保存，可以发布修改。');
+  });
+  $('#privacy-dialog').addEventListener('close', () => {
+    $('#privacy-form').reset();
+    $('#privacy-note').textContent = '';
   });
   $('#logout').addEventListener('click',()=>{token='';head='';$('#token').value='';$('#auth-card').hidden=false;$('#logout').hidden=true;$('#identity').textContent='未连接';$('#publish').disabled=true;status('已退出，未发布的内容仍保留在当前页面，令牌已清除。');});
   $('#module-search').addEventListener('input',renderNav);$('#editor').addEventListener('submit',event=>event.preventDefault());
