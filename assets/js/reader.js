@@ -102,6 +102,7 @@
     }
     data.pages.forEach((page,index)=>{
       const figure=el('figure','experience-page');figure.setAttribute('aria-busy','true');
+      figure.style.setProperty('--reader-page-ratio', String(page.width/page.height));
       const image=el('img');image.width=page.width;image.height=page.height;image.decoding='async';image.style.aspectRatio=page.width+'/'+page.height;image.alt=`${info.title} · 第 ${index+1} 页`;
       if(/^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(page.placeholder || ''))image.src=assetURL(page.placeholder);
       const status=el('span','reader-page-status','清晰页待加载'),retry=el('button','reader-page-retry','此页暂未加载，点击重试');retry.type='button';retry.hidden=true;
